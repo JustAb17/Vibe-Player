@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vibe Player</string>
+    <string name="library">Library</string>
+    <string name="songs">Songs</string>
+    <string name="artists">Artists</string>
+    <string name="albums">Albums</string>
+    <string name="genres">Genres</string>
+    <string name="folders">Folders</string>
+    <string name="videos">Videos</string>
+    <string name="playlists">Playlists</string>
+    <string name="player">Player</string>
+    <string name="settings">Settings</string>
+    <string name="equalizer">Equalizer</string>
+    <string name="lyrics">Lyrics</string>
+    <string name="no_lyrics">No embedded lyrics found in this file.</string>
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="sleep_timer_off">Off</string>
+    <string name="dark_theme">Dark theme</string>
+    <string name="permission_needed">Vibe Player needs permission to read your audio and video files to build your library.</string>
+    <string name="grant_permission">Grant permission</string>
+    <string name="no_media_found">No audio or video files found on this device yet.</string>
+    <string name="new_playlist">New playlist</string>
+    <string name="playlist_name_hint">Playlist name</string>
+    <string name="create">Create</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="unknown_artist">Unknown artist</string>
+    <string name="unknown_album">Unknown album</string>
+    <string name="now_playing">Now playing</string>
+</resources>
