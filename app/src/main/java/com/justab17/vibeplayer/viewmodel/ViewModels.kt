@@ -20,7 +20,9 @@ import com.justab17.vibeplayer.data.prefs.UserPrefs
 import com.justab17.vibeplayer.data.repo.Library
 import com.justab17.vibeplayer.data.repo.LibraryRepository
 import com.justab17.vibeplayer.data.repo.PlaylistRepository
+import com.justab17.vibeplayer.playback.AudioExtractor
 import com.justab17.vibeplayer.playback.EqualizerPreset
+import com.justab17.vibeplayer.playback.ExtractionResult
 import com.justab17.vibeplayer.playback.LyricsReader
 import com.justab17.vibeplayer.playback.PlaybackService
 import com.justab17.vibeplayer.playback.toMediaItem
@@ -241,6 +243,21 @@ class PlayerViewModel(
         )
     }
 
+    /**
+     * Turns the floating window player on or off. The preference is
+     * persisted; the service only shows the overlay when the system
+     * "Display over other apps" permission is also granted.
+     */
+    fun setFloatingWindow(enabled: Boolean) {
+        viewModelScope.launch { prefs.setFloatingWindow(enabled) }
+        context.startService(
+            Intent(context, PlaybackService::class.java).apply {
+                action = PlaybackService.ACTION_SET_FLOATING
+                putExtra(PlaybackService.EXTRA_FLOATING_ENABLED, enabled)
+            },
+        )
+    }
+
     private fun loadLyrics(track: Track?) {
         _lyrics.value = null
         if (track == null) return
@@ -264,6 +281,11 @@ class EqualizerViewModel(
     val eqEnabled = prefs.eqEnabled
     val eqPreset = prefs.eqPreset
     val bassBoost = prefs.bassBoost
+    /** The 5 persisted custom band levels (dB), for the CUSTOM preset. */
+    val customLevels = prefs.customLevels
+
+    /** Typical centre frequencies (Hz) of the 5 bands, for slider labels. */
+    val bandFrequenciesHz: List<Int> = listOf(60, 230, 910, 3600, 14000)
 
     fun setEnabled(enabled: Boolean) {
         viewModelScope.launch {
@@ -274,19 +296,58 @@ class EqualizerViewModel(
 
     fun setPreset(preset: EqualizerPreset) {
         viewModelScope.launch {
-            prefs.setEqPreset(preset, preset.levelsDb)
-            sendToService(prefs.eqEnabled.first(), preset, prefs.bassBoost.first())
+            val levels = if (preset == EqualizerPreset.CUSTOM) {
+                prefs.customLevels.first()
+            } else {
+                preset.levelsDb
+            }
+            prefs.setEqPreset(preset, levels)
+            sendToService(prefs.eqEnabled.first(), preset, prefs.bassBoost.first(), levels)
         }
+    }
+
+    /**
+     * Moves one band slider (-15..15 dB). This switches the active preset
+     * to CUSTOM and persists the new levels, so they survive restarts.
+     */
+    fun setBandLevel(index: Int, levelDb: Float) {
+        viewModelScope.launch {
+            // Start from the active preset's levels, so moving a slider
+            // while Rock (say) is selected keeps Rock's other bands.
+            val currentPreset = prefs.eqPreset.first()
+            val base = if (currentPreset == EqualizerPreset.CUSTOM) {
+                prefs.customLevels.first()
+            } else {
+                currentPreset.levelsDb
+            }
+            val levels = base.toMutableList()
+            while (levels.size <= index) levels += 0f
+            levels[index] = levelDb.coerceIn(-15f, 15f)
+            prefs.setEqPreset(EqualizerPreset.CUSTOM, levels)
+            sendToService(prefs.eqEnabled.first(), EqualizerPreset.CUSTOM, prefs.bassBoost.first(), levels)
+        }
+    }
+
+    /** Resets the bands to a built-in preset (Normal by default). */
+    fun resetToPreset(preset: EqualizerPreset = EqualizerPreset.NORMAL) {
+        setPreset(preset)
     }
 
     fun setBassBoost(strength: Int) {
         viewModelScope.launch {
             prefs.setBassBoost(strength)
-            sendToService(prefs.eqEnabled.first(), prefs.eqPreset.first(), strength)
+            val preset = prefs.eqPreset.first()
+            val levels = if (preset == EqualizerPreset.CUSTOM) prefs.customLevels.first() else null
+            sendToService(prefs.eqEnabled.first(), preset, strength, levels)
         }
     }
 
-    private suspend fun sendToService(enabled: Boolean, preset: EqualizerPreset, bass: Int) {
+    private suspend fun sendToService(
+        enabled: Boolean,
+        preset: EqualizerPreset,
+        bass: Int,
+        customLevels: List<Float>? = null,
+    ) {
         withContext(Dispatchers.Main) {
             context.startService(
                 Intent(context, PlaybackService::class.java).apply {
@@ -294,9 +355,61 @@ class EqualizerViewModel(
                     putExtra(PlaybackService.EXTRA_EQ_ENABLED, enabled)
                     putExtra(PlaybackService.EXTRA_EQ_PRESET, preset.name)
                     putExtra(PlaybackService.EXTRA_BASS_BOOST, bass)
+                    if (preset == EqualizerPreset.CUSTOM && customLevels != null) {
+                        putExtra(
+                            PlaybackService.EXTRA_EQ_CUSTOM_LEVELS,
+                            customLevels.toFloatArray(),
+                        )
+                    }
                 },
             )
         }
+    }
+}
+
+/** State of one video-to-audio extraction, shown in the library. */
+sealed interface ExtractionState {
+    data object Idle : ExtractionState
+    data class Running(val progress: Float) : ExtractionState
+    data class Done(val fileName: String, val formatLabel: String) : ExtractionState
+    data class Error(val message: String) : ExtractionState
+}
+
+/**
+ * Extracts the audio track from a video file (see AudioExtractor) and
+ * reports progress. The library rescans after a successful extraction
+ * so the new file shows up under Songs.
+ */
+class ExtractionViewModel(
+    private val context: Context,
+) : ViewModel() {
+    private val _state = MutableStateFlow<ExtractionState>(ExtractionState.Idle)
+    val state: StateFlow<ExtractionState> = _state.asStateFlow()
+    private var job: Job? = null
+
+    fun extract(video: VideoFile) {
+        job?.cancel()
+        job = viewModelScope.launch {
+            _state.value = ExtractionState.Running(0f)
+            val result = AudioExtractor(context)
+                .extract(video.contentUri, video.title) { progress ->
+                    _state.value = ExtractionState.Running(progress.coerceIn(0f, 1f))
+                }
+            // If the user dismissed mid-extraction, don't overwrite Idle
+            // with a stale result.
+            ensureActive()
+            _state.value = when (result) {
+                is ExtractionResult.Success ->
+                    ExtractionState.Done(result.displayName, result.formatLabel)
+                is ExtractionResult.Failure ->
+                    ExtractionState.Error(result.reason)
+            }
+        }
+    }
+
+    fun dismiss() {
+        job?.cancel()
+        _state.value = ExtractionState.Idle
     }
 }
 
@@ -309,6 +422,7 @@ class VibeViewModelFactory(
         PlaylistViewModel::class.java -> PlaylistViewModel(app.playlistRepository) as T
         PlayerViewModel::class.java -> PlayerViewModel(app, app.lyricsReader, app.userPrefs) as T
         EqualizerViewModel::class.java -> EqualizerViewModel(app, app.userPrefs) as T
+        ExtractionViewModel::class.java -> ExtractionViewModel(app) as T
         else -> throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")
     }
 }

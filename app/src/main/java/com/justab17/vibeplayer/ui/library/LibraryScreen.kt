@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -23,6 +22,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
@@ -30,6 +30,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +44,8 @@ import com.justab17.vibeplayer.R
 import com.justab17.vibeplayer.data.model.Playlist
 import com.justab17.vibeplayer.data.model.Track
 import com.justab17.vibeplayer.data.model.VideoFile
+import com.justab17.vibeplayer.viewmodel.ExtractionState
+import com.justab17.vibeplayer.viewmodel.ExtractionViewModel
 import com.justab17.vibeplayer.viewmodel.LibraryViewModel
 import com.justab17.vibeplayer.viewmodel.PlayerViewModel
 import com.justab17.vibeplayer.viewmodel.PlaylistViewModel
@@ -59,6 +62,7 @@ fun LibraryScreen(
     libraryViewModel: LibraryViewModel,
     playerViewModel: PlayerViewModel,
     playlistViewModel: PlaylistViewModel,
+    extractionViewModel: ExtractionViewModel,
     hasPermission: Boolean,
     onRequestPermission: () -> Unit,
     onOpenPlayer: () -> Unit,
@@ -66,8 +70,15 @@ fun LibraryScreen(
     val library by libraryViewModel.library.collectAsState()
     val scanning by libraryViewModel.scanning.collectAsState()
     val playlists by playlistViewModel.playlists.collectAsState(initial = emptyList())
+    val extractionState by extractionViewModel.state.collectAsState()
     var tab by remember { mutableStateOf(LibraryTab.SONGS) }
     var trackForPlaylist by remember { mutableStateOf<Track?>(null) }
+
+    // A successful extraction lands in Music/Vibe Player: rescan so the
+    // new file shows up under Songs.
+    LaunchedEffect(extractionState) {
+        if (extractionState is ExtractionState.Done) libraryViewModel.scan()
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tab.ordinal) {
@@ -152,6 +163,7 @@ fun LibraryScreen(
                     playerViewModel.playVideos(library.videos, index)
                     onOpenPlayer()
                 },
+                onExtractAudio = { video -> extractionViewModel.extract(video) },
             )
         }
         if (library.tracks.isEmpty() && library.videos.isEmpty() && !scanning) {
@@ -172,6 +184,11 @@ fun LibraryScreen(
             onDismiss = { trackForPlaylist = null },
         )
     }
+
+    ExtractionDialog(
+        state = extractionState,
+        onDismiss = { extractionViewModel.dismiss() },
+    )
 }
 
 @Composable
@@ -209,21 +226,79 @@ private fun TrackList(
 }
 
 @Composable
-private fun VideoList(videos: List<VideoFile>, onPlay: (Int) -> Unit) {
+private fun VideoList(
+    videos: List<VideoFile>,
+    onPlay: (Int) -> Unit,
+    onExtractAudio: (VideoFile) -> Unit,
+) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         itemsIndexed(videos) { index, video ->
+            var menuOpen by remember { mutableStateOf(false) }
             ListItem(
                 headlineContent = { Text(video.title) },
                 supportingContent = { Text(formatDuration(video.durationMs)) },
                 leadingContent = { Icon(Icons.Default.VideoLibrary, contentDescription = null) },
                 trailingContent = {
-                    IconButton(onClick = { onPlay(index) }) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Play")
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "More")
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Play") },
+                            onClick = { menuOpen = false; onPlay(index) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Extract audio") },
+                            onClick = { menuOpen = false; onExtractAudio(video) },
+                        )
                     }
                 },
                 modifier = Modifier.clickable { onPlay(index) },
             )
         }
+    }
+}
+
+/**
+ * Progress / result dialog for video-to-audio extraction. The copy is
+ * extraction, not re-encoding — the dialog says so in the success text.
+ */
+@Composable
+private fun ExtractionDialog(state: ExtractionState, onDismiss: () -> Unit) {
+    when (state) {
+        is ExtractionState.Idle -> Unit
+        is ExtractionState.Running -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Extracting audio…") },
+            text = {
+                Column {
+                    Text("Copying the audio track out of the video.")
+                    Spacer(modifier = Modifier.height(16.dp))
+                    LinearProgressIndicator(
+                        progress = { state.progress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {},
+        )
+        is ExtractionState.Done -> AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Audio saved") },
+            text = {
+                Text(
+                    "Saved to Music/Vibe Player/${state.fileName} " +
+                        "${state.formatLabel}. It will appear under Songs.",
+                )
+            },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
+        )
+        is ExtractionState.Error -> AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Could not extract audio") },
+            text = { Text(state.message) },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
+        )
     }
 }
 

@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.justab17.vibeplayer.playback.EqualizerPreset
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "vibe_prefs")
@@ -28,6 +29,7 @@ class UserPrefs(private val context: Context) {
         private val EQ_PRESET = stringPreferencesKey("eq_preset")
         private val BASS_BOOST = intPreferencesKey("bass_boost")
         private val SLEEP_MINUTES = intPreferencesKey("sleep_minutes")
+        private val FLOATING_WINDOW = booleanPreferencesKey("floating_window")
 
         fun bandKey(index: Int) = floatPreferencesKey("eq_band_$index")
     }
@@ -50,8 +52,16 @@ class UserPrefs(private val context: Context) {
     val sleepMinutes: Flow<Int> = context.dataStore.data
         .map { it[SLEEP_MINUTES] ?: 0 }
 
+    val floatingWindow: Flow<Boolean> = context.dataStore.data
+        .map { it[FLOATING_WINDOW] ?: false }
+
     fun bandLevel(index: Int): Flow<Float> = context.dataStore.data
         .map { it[bandKey(index)] ?: 0f }
+
+    /** The 5 persisted custom band levels (dB), for the CUSTOM preset. */
+    val customLevels: Flow<List<Float>> = combine(
+        bandLevel(0), bandLevel(1), bandLevel(2), bandLevel(3), bandLevel(4),
+    ) { levels -> levels.toList() }
 
     suspend fun setDarkTheme(enabled: Boolean) {
         context.dataStore.edit { it[DARK_THEME] = enabled }
@@ -78,5 +88,9 @@ class UserPrefs(private val context: Context) {
 
     suspend fun setSleepMinutes(minutes: Int) {
         context.dataStore.edit { it[SLEEP_MINUTES] = minutes }
+    }
+
+    suspend fun setFloatingWindow(enabled: Boolean) {
+        context.dataStore.edit { it[FLOATING_WINDOW] = enabled }
     }
 }

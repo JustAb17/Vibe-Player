@@ -43,6 +43,7 @@ import com.justab17.vibeplayer.ui.playlists.PlaylistsScreen
 import com.justab17.vibeplayer.ui.settings.SettingsScreen
 import com.justab17.vibeplayer.ui.theme.VibePlayerTheme
 import com.justab17.vibeplayer.viewmodel.EqualizerViewModel
+import com.justab17.vibeplayer.viewmodel.ExtractionViewModel
 import com.justab17.vibeplayer.viewmodel.LibraryViewModel
 import com.justab17.vibeplayer.viewmodel.PlayerViewModel
 import com.justab17.vibeplayer.viewmodel.PlaylistViewModel
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
                 val playlistViewModel: PlaylistViewModel = viewModel(factory = factory)
                 val playerViewModel: PlayerViewModel = viewModel(factory = factory)
                 val equalizerViewModel: EqualizerViewModel = viewModel(factory = factory)
+                val extractionViewModel: ExtractionViewModel = viewModel(factory = factory)
                 var currentRoute by remember { mutableStateOf(Routes.LIBRARY) }
 
                 // Connect to the playback service once, and scan when allowed.
@@ -164,6 +166,7 @@ class MainActivity : ComponentActivity() {
                                 libraryViewModel = libraryViewModel,
                                 playerViewModel = playerViewModel,
                                 playlistViewModel = playlistViewModel,
+                                extractionViewModel = extractionViewModel,
                                 hasPermission = hasPermissionState.value,
                                 onRequestPermission = { permissionLauncher.launch(mediaPermissions()) },
                                 onOpenPlayer = {
